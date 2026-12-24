@@ -1,0 +1,40 @@
+name: Build SR
+on:
+  push:
+    paths: ['SR.zip', 'app/**']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unpack SR.zip (если проект загружен архивом)
+        run: if [ -f SR.zip ]; then unzip -o SR.zip -x '.github/*'; fi
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: '8.14.3' }
+      - name: Download Xray core
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download v26.12.2 -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D app/libs
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          SECRET_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/sr.jks
+            PASS="$SECRET_PASS"
+          else
+            PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -keystore app/sr.jks -storepass "$PASS" -keypass "$PASS" -alias sr \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=SR"
+          fi
+          echo "::add-mask::$PASS"
+          echo "KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
+      - run: gradle :app:assembleRelease
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SR-apk
+          path: app/build/outputs/apk/release/*.apk
